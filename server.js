@@ -396,11 +396,10 @@ function handle(req, res, rawBody) {
     console.log('[diag] RetrieveVerInfo reached RequestGet');
     return sendJson(res, 200, { code: 0, success: true, version: VERSION_INFO, version_info: VERSION_INFO, gop_url: `${PUBLIC_GOP_URL}/`, gop_root_url: `${PUBLIC_GOP_URL}/`, asset_url: `${PUBLIC_BASE_URL}/`, update_url: `${PUBLIC_GOP_URL}/`, server_url: PUBLIC_BASE_URL, diagnostic: 'retrieve-request-reached', mock: true });
   }
-  // The original Unity launcher parses this legacy endpoint as two plain
-  // three-component version lines. The file manifest is fetched separately
-  // from /live/fileinfo after this header is accepted.
+  // Match the versioninfo file embedded in the original APK exactly:
+  // first line is the dotted version, second line is the numeric option value.
   if (req.method === 'GET' && (path === '/live/ver.php' || path === '/live/version.php' || path === '/live/checkversion')) {
-    const body = Buffer.from(`${VERSION_INFO}\n${VERSION_INFO}\n`, 'utf8');
+    const body = Buffer.from(`${VERSION_INFO}\r\n0`, 'utf8');
     res.writeHead(200, {
       'content-type': 'text/plain; charset=utf-8',
       'content-length': body.length,
