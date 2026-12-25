@@ -396,10 +396,11 @@ function handle(req, res, rawBody) {
     console.log('[diag] RetrieveVerInfo reached RequestGet');
     return sendJson(res, 200, { code: 0, success: true, version: VERSION_INFO, version_info: VERSION_INFO, gop_url: `${PUBLIC_GOP_URL}/`, gop_root_url: `${PUBLIC_GOP_URL}/`, asset_url: `${PUBLIC_BASE_URL}/`, update_url: `${PUBLIC_GOP_URL}/`, server_url: PUBLIC_BASE_URL, diagnostic: 'retrieve-request-reached', mock: true });
   }
-  // Match the versioninfo file embedded in the original APK exactly:
-  // first line is the dotted version, second line is the numeric option value.
+  // DownloadVersionInfo.ParseVersion first applies UInt32.TryParse to the
+  // complete response. This legacy endpoint therefore needs a numeric body;
+  // the dotted assets version is handled by the separate ResVersionInfo path.
   if (req.method === 'GET' && (path === '/live/ver.php' || path === '/live/version.php' || path === '/live/checkversion')) {
-    const body = Buffer.from(`${VERSION_INFO}\r\n0`, 'utf8');
+    const body = Buffer.from('0', 'utf8');
     res.writeHead(200, {
       'content-type': 'text/plain; charset=utf-8',
       'content-length': body.length,
