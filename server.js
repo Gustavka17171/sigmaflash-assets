@@ -392,23 +392,18 @@ function handle(req, res, rawBody) {
     console.log('[diag] RetrieveVerInfo reached RequestGet');
     return sendJson(res, 200, { code: 0, success: true, version: VERSION_INFO, version_info: VERSION_INFO, gop_url: `${PUBLIC_GOP_URL}/`, gop_root_url: `${PUBLIC_GOP_URL}/`, asset_url: `${PUBLIC_BASE_URL}/`, update_url: `${PUBLIC_GOP_URL}/`, server_url: PUBLIC_BASE_URL, diagnostic: 'retrieve-request-reached', mock: true });
   }
-  // The original Unity launcher checks this legacy endpoint before reading
-  // fileinfo.  A 404 here sends it back to the Far Dead/download screen.
+  // The original Unity launcher parses this legacy endpoint as plain version
+  // text: it splits line endings and then the three dot-separated components.
+  // JSON returns 200 but cannot be parsed, leaving the game in Loading.
   if (req.method === 'GET' && (path === '/live/ver.php' || path === '/live/version.php' || path === '/live/checkversion')) {
-    return sendJson(res, 200, {
-      code: 0,
-      success: true,
-      version: VERSION_INFO,
-      version_info: VERSION_INFO,
-      need_update: false,
-      update: false,
-      gop_url: `${PUBLIC_GOP_URL}/`,
-      gop_root_url: `${PUBLIC_GOP_URL}/`,
-      asset_url: `${PUBLIC_BASE_URL}/`,
-      update_url: `${PUBLIC_GOP_URL}/`,
-      server_url: PUBLIC_BASE_URL,
-      mock: true,
+    const body = Buffer.from(`${VERSION_INFO}\n`, 'utf8');
+    res.writeHead(200, {
+      'content-type': 'text/plain; charset=utf-8',
+      'content-length': body.length,
+      'cache-control': 'no-store',
+      'access-control-allow-origin': '*',
     });
+    return res.end(body);
   }
   if (req.method === 'GET' && (path === '/health' || path === '/healthz')) {
     return sendJson(res, 200, { ok: true, service: SERVICE, stateless_tokens: true, tcp_region_port: TCP_REGION_PORT, tcp_lobby_port: TCP_LOBBY_PORT, connection_address: CONNECTION_ADDRESS, accounts: seen.size, tcp: tcpStats, time: new Date().toISOString() });
