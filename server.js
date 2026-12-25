@@ -486,6 +486,16 @@ function tcpFrames(socket, label, onPacket) {
   let buffer = Buffer.alloc(0);
   socket.on('data', (chunk) => {
     buffer = Buffer.concat([buffer, chunk]);
+    // Render/ShardCloud may probe exposed TCP ports with an HTTP health check.
+    // "HEAD" is 0x44414548 when misread as a little-endian frame length; do not
+    // report it as a game-protocol error.
+    if (buffer.length >= 4 && (buffer.subarray(0, 5).toString('ascii').startsWith('HEAD ') || buffer.subarray(0, 4).toString('ascii') === 'GET ' || buffer.subarray(0, 5).toString('ascii').startsWith('POST '))) {
+      const method = buffer.subarray(0, 5).toString('ascii').startsWith('HEAD ') ? 'HEAD' : 'GET';
+      socket.write(`HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
+      console.log(`[tcp] ${label} HTTP ${method} probe acknowledged`);
+      socket.end();
+      return;
+    }
     while (buffer.length >= 5) {
       const size = buffer.readUInt32LE(0);
       if (size < 1 || size > 1024 * 1024) {
