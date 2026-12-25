@@ -400,7 +400,7 @@ function handle(req, res, rawBody) {
   // complete response. This legacy endpoint therefore needs a numeric body;
   // the dotted assets version is handled by the separate ResVersionInfo path.
   if (req.method === 'GET' && (path === '/live/ver.php' || path === '/live/version.php' || path === '/live/checkversion')) {
-    const body = Buffer.from('0', 'utf8');
+    const body = Buffer.from('113', 'utf8');
     res.writeHead(200, {
       'content-type': 'text/plain; charset=utf-8',
       'content-length': body.length,
