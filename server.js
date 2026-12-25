@@ -1,0 +1,625 @@
+import http from 'node:http';
+import net from 'node:net';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+
+const HOST = process.env.HOST || '0.0.0.0';
+// A ShardCloud deste projeto publica HTTP/HTTPS e WebSocket pela porta 80.
+// PORT continua configurável para testes locais ou plataformas que injetam
+// outra porta no ambiente.
+const PORT = Number(process.env.PORT || 80);
+const TCP_REGION_PORT = Number(process.env.TCP_REGION_PORT || 10086);
+const TCP_LOBBY_PORT = Number(process.env.TCP_LOBBY_PORT || 10087);
+const PUBLIC_TCP_HOST = process.env.PUBLIC_TCP_HOST || process.env.SHARD_HOST || 'sigmaflash-chat.shardweb.app';
+const CONNECTION_ADDRESS = process.env.CONNECTION_ADDRESS || `${PUBLIC_TCP_HOST}:${TCP_LOBBY_PORT}`;
+// Publicamente a ShardCloud expõe somente HTTP/HTTPS; 10087 é apenas o
+// listener interno. O cliente recebe esta porta lógica para selecionar o
+// caminho /tcp/lobby, enquanto o transporte físico usa WSS em 443.
+const PUBLIC_LOBBY_ADDRESS = process.env.PUBLIC_LOBBY_ADDRESS || `${PUBLIC_TCP_HOST}:80`;
+const SERVICE = process.env.MOCK_ISSUER || 'rea-guest-server';
+const TOKEN_TTL_SECONDS = Number(process.env.TOKEN_TTL_SECONDS || 60 * 60 * 24 * 30);
+// Stateless tokens: the secret must stay the same across restarts, otherwise every saved
+// session fails /oauth/token/inspect (401) and the SDK forces a new guest login.
+const SECRET = process.env.MOCK_SECRET || 'rea-guest-server-dev-secret-v2';
+const PLATFORM_GUEST = 4;
+
+// In-memory view for /debug only. Tokens do NOT depend on it.
+const seen = new Map();
+const requestLog = [];
+const REQUEST_LOG_MAX = 1000;
+
+function nowSeconds() {
+  return Math.floor(Date.now() / 1000);
+}
+
+function sign(kind, payload) {
+  return crypto.createHmac('sha256', SECRET).update(`${kind}.${payload}`).digest('base64url').slice(0, 24);
+}
+
+function makeToken(kind, openId, exp) {
+  const payload = `${exp}.${Buffer.from(openId, 'utf8').toString('base64url')}`;
+  return `${kind}_${payload}.${sign(kind, payload)}`;
+}
+
+function parseToken(kind, token) {
+  if (typeof token !== 'string' || !token.startsWith(`${kind}_`)) return null;
+  // base64url may contain "_" and "-", so only "." separates the fields.
+  const parts = token.slice(kind.length + 1).split('.');
+  if (parts.length !== 3) return null;
+  const [exp, openB64, sig] = parts;
+  const payload = `${exp}.${openB64}`;
+  const expected = sign(kind, payload);
+  if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig, 'utf8'), Buffer.from(expected, 'utf8'))) return null;
+  if (!Number.isFinite(Number(exp)) || Number(exp) < nowSeconds()) return null;
+  return { openId: Buffer.from(openB64, 'base64url').toString('utf8'), exp: Number(exp) };
+}
+
+function isLegacyAccessToken(token) {
+  // The first working mock issued opaque guest_access_<random> tokens without an HMAC.
+  // They have no open_id encoded, so inspection returns a neutral success object; the SDK
+  // keeps its locally stored session instead of treating it as an invalid session.
+  return typeof token === 'string' && /^guest_access_[A-Za-z0-9_-]{20,80}$/.test(token) && !token.includes('.');
+}
+
+function value(source, ...keys) {
+  for (const key of keys) {
+    const candidate = source?.[key];
+    if (candidate !== undefined && candidate !== null && candidate !== '') return candidate;
+  }
+  return undefined;
+}
+
+function accountFor(openId) {
+  const account = {
+    open_id: String(openId),
+    platform: PLATFORM_GUEST,
+    main_platform: PLATFORM_GUEST,
+    provider: 'GUEST',
+  };
+  if (!seen.has(account.open_id)) seen.set(account.open_id, { ...account, first_seen: new Date().toISOString() });
+  return account;
+}
+
+function newOpenId(input) {
+  const requested = value(input, 'open_id', 'openID', 'openId', 'guest_id', 'guestId');
+  if (requested) return String(requested);
+  const device = value(input, 'device_id', 'deviceId', 'device');
+  // Same device -> same guest account, so a re-login after a restart keeps the same open_id.
+  if (device) return 'guest_' + crypto.createHash('sha256').update(`dev:${device}`).digest('hex').slice(0, 32);
+  return 'guest_' + crypto.randomBytes(16).toString('hex');
+}
+
+function issue(account) {
+  const exp = nowSeconds() + TOKEN_TTL_SECONDS;
+  return {
+    account,
+    accessToken: makeToken('guest_access', account.open_id, exp),
+    refreshToken: makeToken('guest_refresh', account.open_id, exp),
+    expiryTime: exp,
+  };
+}
+
+// Shape read by com/beetalk/sdk/g.smali (Y) and g$a.smali: open_id, access_token, expiry_time, platform,
+// and on errors the string field "error". No "error" key on success.
+function tokenResponse(token, extra = {}) {
+  const { account, accessToken, refreshToken, expiryTime } = token;
+  return {
+    code: 0,
+    err_code: 0,
+    errCode: 0,
+    message: 'OK',
+    success: true,
+    open_id: account.open_id,
+    access_token: accessToken,
+    refresh_token: refreshToken,
+    expiry_time: expiryTime,
+    platform: PLATFORM_GUEST,
+    main_platform: PLATFORM_GUEST,
+    provider: 'GUEST',
+    openID: account.open_id,
+    openId: account.open_id,
+    accessToken,
+    refreshToken,
+    mainPlatform: PLATFORM_GUEST,
+    mock: true,
+    service: SERVICE,
+    ...extra,
+  };
+}
+
+function invalidToken(res, kind = 'access') {
+  // SDK maps "invalid_grant" -> try refresh_token; "error_token_session" -> clear local session.
+  return sendJson(res, 401, { code: 401, err_code: 401, errCode: 401, success: false, error: kind === 'refresh' ? 'invalid_grant' : 'invalid_token', message: 'Invalid or expired token', mock: true });
+}
+
+function bearer(req, input) {
+  const header = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+  return header || String(value(input, 'access_token', 'accessToken', 'token') || '');
+}
+
+function sessionFromRequest(req, input) {
+  const access = parseToken('guest_access', bearer(req, input));
+  if (access) return { account: accountFor(access.openId), accessToken: bearer(req, input), refreshToken: null, expiryTime: access.exp };
+  return null;
+}
+
+function sendJson(res, status, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(body),
+    'cache-control': 'no-store',
+    'access-control-allow-origin': '*',
+    'access-control-allow-headers': 'content-type, authorization, x-requested-with',
+    'access-control-allow-methods': 'GET, POST, OPTIONS',
+  });
+  res.end(body);
+}
+
+function escapeHtml(v) {
+  return String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function parseBody(raw, contentType = '') {
+  if (!raw) return {};
+  if (contentType.includes('application/json')) {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch { return {}; }
+  }
+  try { return Object.fromEntries(new URLSearchParams(raw)); } catch { return {}; }
+}
+
+function mergeInput(body, url) {
+  const merged = { ...Object.fromEntries(url.searchParams.entries()), ...(body || {}) };
+  for (const key of ['guest_account_info', 'guestAccountInfo', 'data']) {
+    const nested = merged[key];
+    if (nested && typeof nested === 'object') Object.assign(merged, nested);
+    else if (typeof nested === 'string') {
+      try { Object.assign(merged, JSON.parse(nested)); } catch { /* opcional */ }
+    }
+  }
+  return merged;
+}
+
+function recordRequest(req, url, rawBody, status) {
+  const auth = String(req.headers.authorization || '');
+  const entry = {
+    at: new Date().toISOString(),
+    method: req.method,
+    path: url.pathname + (url.search ? url.search.replace(/token=[^&]{8}[^&]*/i, 'token=<oculto>') : ''),
+    status,
+    contentType: req.headers['content-type'] || '',
+    userAgent: String(req.headers['user-agent'] || '').slice(0, 160),
+    authorization: auth ? `${auth.slice(0, 18)}...` : '',
+    body: String(rawBody || '').replace(/"(access|refresh)_?[tT]oken":"[^"]+"/g, '"$1Token":"<oculto>"').slice(0, 2000),
+  };
+  requestLog.push(entry);
+  if (requestLog.length > REQUEST_LOG_MAX) requestLog.shift();
+  console.log(`[${entry.at}] ${entry.method} ${entry.path} -> ${status} ua="${entry.userAgent}"`);
+}
+
+function debugPanel(res) {
+  const rows = requestLog.slice(-300).reverse().map((e) => `
+    <tr><td>${e.at.slice(11, 19)}</td><td>${e.method}</td><td>${escapeHtml(e.path)}</td>
+    <td>${e.status}</td><td>${escapeHtml(e.contentType)}</td><td><code>${escapeHtml(e.body)}</code></td></tr>`).join('');
+  const html = `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="3">
+<title>Guest server - requests</title>
+<style>body{font:13px/1.4 system-ui;margin:16px}table{border-collapse:collapse;width:100%}
+td,th{border:1px solid #ccc;padding:4px 6px;vertical-align:top}code{white-space:pre-wrap;word-break:break-all}</style>
+<h3>Requisições recebidas (${requestLog.length})</h3><p>Atualiza a cada 3 s. Teste: <a href="/health">/health</a> · <a href="/debug/requests">/debug/requests</a> (JSON)</p>
+<table><tr><th>hora</th><th>método</th><th>caminho</th><th>status</th><th>content-type</th><th>body</th></tr>${rows || '<tr><td colspan=6>nenhuma requisição ainda</td></tr>'}</table>`;
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(html);
+}
+
+function normalizePath(pathname) {
+  const path = pathname.replace(/\/+/g, '/').replace(/\/$/, '');
+  return path || '/';
+}
+
+const STATIC_ROOT = path.resolve(process.env.STATIC_ROOT || path.join(process.cwd(), 'assets'));
+const VERSION_INFO = process.env.VERSION_INFO || '1.0.113';
+const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || 'https://sigmaflash-chat.shardweb.app';
+const PUBLIC_ASSET_URL = process.env.PUBLIC_ASSET_URL || 'https://zingy-centaur-22f2c6.netlify.app';
+const FILE_INFO_PATH = path.join(STATIC_ROOT, 'android', 'fileinfo');
+const APK_DOWNLOAD_URL = process.env.APK_DOWNLOAD_URL || 'https://private-us-east-1.manuscdn.com/user_upload_by_module/session_file/310519664169911294/xwxQTnzTMUPrWsSN.apk?Expires=1798827761&Signature=oVWgW-FVQRxt5qUfKYi48ap7WQ-YKBURbDTUA5DcMOJVPFO6PO292TWIJ6ewokS4unSBCp3jbOB12xnwBVfvePcjHFLCVhinQc~GhdIS6ubyj~C5owt4zIogC90nhwNO3P1pqcGNSahJ9S5y-i1LAjUpitSGIF2DD6H2fBCiynKOLO1U4VuKUKKHeUec9veKYBTli8-A~2VfQOb4NlPPv-zu-kqTjWESH~7xEMonWbfvfUrnFLRPVm2~XLBY3e1qY~nXgh3oK2Hc3Wuya-UZlNzt~GGf6ZnvcWPfllpaxvpNFcFGydg-LIQR-BUw-njC3V2Z4XOUvlfdZmpKBoDnPQ__&Key-Pair-Id=K10M74EMLURLMC';
+function extractBundledResourceZips() {
+  const roots = [process.cwd(), path.join(process.cwd(), 'assets'), path.join(process.cwd(), 'resource-parts')];
+  const found = new Set();
+  for (const root of roots) {
+    let names = [];
+    try { names = fs.readdirSync(root, { withFileTypes: true }); } catch { continue; }
+    for (const entry of names) {
+      if (entry.isFile() && /^resources-part-\d+\.zip$/i.test(entry.name)) found.add(path.join(root, entry.name));
+    }
+  }
+  for (const archive of found) {
+    try {
+      fs.mkdirSync(STATIC_ROOT, { recursive: true });
+      execFileSync('unzip', ['-oq', archive, '-d', STATIC_ROOT], { stdio: 'ignore' });
+      console.log(`[assets] extracted ${path.basename(archive)} -> ${STATIC_ROOT}`);
+    } catch (error) {
+      console.log(`[assets] extraction pending ${path.basename(archive)}: ${error.message}`);
+    }
+  }
+}
+extractBundledResourceZips();
+const MIME_TYPES = {
+  '.json': 'application/json', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+  '.bundle': 'application/octet-stream', '.assets': 'application/octet-stream',
+  '.resource': 'application/octet-stream', '.resS': 'application/octet-stream',
+  '.dat': 'application/octet-stream', '.bytes': 'application/octet-stream',
+};
+
+function serveStaticAsset(res, requestPath) {
+  const prefixes = requestPath.startsWith('/assets/')
+    ? ['/assets/']
+    : requestPath.startsWith('/bin/') || requestPath.startsWith('/Bin/')
+      ? ['/', '/assets/']
+      : [];
+  if (requestPath === '/versioninfo' || requestPath === '/android/versioninfo' || requestPath === '/assets/android/versioninfo' || requestPath === '/live/versioninfo' || requestPath === '/live/android/versioninfo') {
+    const body = Buffer.from(VERSION_INFO + '\n', 'utf8');
+    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'content-length': body.length, 'cache-control': 'no-store', 'access-control-allow-origin': '*' });
+    res.end(body);
+    return true;
+  }
+  if (requestPath === '/fileinfo' || requestPath === '/android/fileinfo' || requestPath === '/assets/android/fileinfo' || requestPath === '/live/fileinfo' || requestPath === '/live/android/fileinfo') {
+    let body;
+    try {
+      body = fs.readFileSync(FILE_INFO_PATH);
+    } catch (error) {
+      console.log(`[assets] fileinfo unavailable at ${FILE_INFO_PATH}: ${error.message}`);
+      body = Buffer.alloc(0);
+    }
+    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'content-length': body.length, 'cache-control': 'no-store', 'access-control-allow-origin': '*' });
+    res.end(body);
+    return true;
+  }
+  if (requestPath.startsWith('/live/android/gameassetbundles/')) {
+    const rel = requestPath.slice('/live/android/gameassetbundles/'.length);
+    for (const dirname of ['gameassetbundles', 'gameassetsbundlers']) {
+      const candidate = path.resolve(STATIC_ROOT, dirname, rel);
+      try {
+        const stat = fs.statSync(candidate);
+        if (stat.isFile()) {
+          res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': stat.size, 'cache-control': 'public, max-age=3600', 'access-control-allow-origin': '*' });
+          fs.createReadStream(candidate).pipe(res);
+          return true;
+        }
+      } catch {}
+    }
+  }
+  if (requestPath.startsWith('/live/')) {
+    const rel = requestPath.slice('/live/'.length);
+    const candidates = [
+      path.resolve(STATIC_ROOT, rel),
+      path.resolve(STATIC_ROOT, 'android', rel),
+      path.resolve(STATIC_ROOT, 'gameassetbundles', rel),
+      path.resolve(STATIC_ROOT, 'gameassetsbundlers', rel),
+    ];
+    for (const candidate of candidates) {
+      try {
+        const stat = fs.statSync(candidate);
+        if (stat.isFile()) {
+          res.writeHead(200, { 'content-type': MIME_TYPES[path.extname(candidate)] || 'application/octet-stream', 'content-length': stat.size, 'cache-control': 'public, max-age=3600', 'access-control-allow-origin': '*' });
+          fs.createReadStream(candidate).pipe(res);
+          return true;
+        }
+      } catch {}
+    }
+  }
+  if (requestPath.startsWith('/gameassetbundles/')) {
+    const rel = requestPath.slice('/gameassetbundles/'.length);
+    for (const dirname of ['gameassetbundles', 'gameassetsbundlers']) {
+      const candidate = path.resolve(STATIC_ROOT, dirname, rel);
+      try {
+        const stat = fs.statSync(candidate);
+        if (stat.isFile()) {
+          res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': stat.size, 'cache-control': 'public, max-age=3600', 'access-control-allow-origin': '*' });
+          fs.createReadStream(candidate).pipe(res);
+          return true;
+        }
+      } catch {}
+    }
+  }
+  if (!prefixes.length) return false;
+  for (const prefix of prefixes) {
+    const relative = prefix === '/' ? requestPath.slice(1) : requestPath.slice(prefix.length);
+    for (const rel of [relative, relative.replace(/^Bin\//, 'bin/'), relative.replace(/^bin\//, 'Bin/')]) {
+      const candidate = path.resolve(STATIC_ROOT, rel);
+      if (candidate !== STATIC_ROOT && !candidate.startsWith(`${STATIC_ROOT}${path.sep}`)) continue;
+      let stat;
+      try { stat = fs.statSync(candidate); } catch { stat = null; }
+      if (!stat || !stat.isFile()) continue;
+      const type = MIME_TYPES[path.extname(candidate)] || 'application/octet-stream';
+      res.writeHead(200, { 'content-type': type, 'content-length': stat.size, 'cache-control': 'public, max-age=3600', 'access-control-allow-origin': '*' });
+      fs.createReadStream(candidate).pipe(res);
+      return true;
+    }
+  }
+  return false;
+}
+
+function handle(req, res, rawBody) {
+  const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  const path = normalizePath(url.pathname);
+
+  if (path !== '/debug' && path !== '/debug/requests') {
+    res.on('finish', () => recordRequest(req, url, rawBody, res.statusCode));
+  }
+
+  if (req.method === 'OPTIONS') return sendJson(res, 204, {});
+  if (req.method === 'GET' && path === '/debug') return debugPanel(res);
+  if (req.method === 'GET' && path === '/debug/requests') return sendJson(res, 200, { count: requestLog.length, requests: requestLog.slice(-500) });
+  if (req.method === 'GET' && path === '/') {
+    return sendJson(res, 200, { code: 0, success: true, version: VERSION_INFO, version_info: VERSION_INFO, gop_url: `${PUBLIC_BASE_URL}/live/`, gop_root_url: `${PUBLIC_BASE_URL}/live/`, asset_url: `${PUBLIC_ASSET_URL}/`, update_url: `${PUBLIC_ASSET_URL}/`, server_url: PUBLIC_BASE_URL, mock: true });
+  }
+  if (req.method === 'GET' && (path === '/health' || path === '/healthz')) {
+    return sendJson(res, 200, { ok: true, service: SERVICE, stateless_tokens: true, tcp_region_port: TCP_REGION_PORT, tcp_lobby_port: TCP_LOBBY_PORT, connection_address: CONNECTION_ADDRESS, accounts: seen.size, time: new Date().toISOString() });
+  }
+  if (req.method === 'GET' && (path === '/api' || path === '/api/' || path === '/api/config' || path === '/api/version' || path === '/live' || path === '/live/' || path === '/live/main/')) {
+    return sendJson(res, 200, { code: 0, success: true, version: VERSION_INFO, version_info: VERSION_INFO, gop_url: `${PUBLIC_BASE_URL}/live/`, gop_root_url: `${PUBLIC_BASE_URL}/live/`, asset_url: `${PUBLIC_ASSET_URL}/`, update_url: `${PUBLIC_ASSET_URL}/`, server_url: PUBLIC_BASE_URL, mock: true });
+  }
+  if (req.method === 'GET' && (path === '/download.apk' || path === '/SIGMAX-BETA-TESTE.apk')) {
+    res.writeHead(302, { location: APK_DOWNLOAD_URL, 'cache-control': 'no-store' });
+    return res.end();
+  }
+  if (req.method === 'GET' && serveStaticAsset(res, path)) return;
+  if (req.method !== 'GET' && req.method !== 'POST') {
+    return sendJson(res, 405, { code: 405, errCode: 405, success: false, message: 'Method not allowed', mock: true });
+  }
+
+  const input = mergeInput(parseBody(rawBody, String(req.headers['content-type'] || '')), url);
+
+  // Guest login (com.garena.sdkunity.Login, guest = 4)
+  if (path === '/oauth/guest/register') return sendJson(res, 200, tokenResponse(issue(accountFor(newOpenId(input))), { registered: true }));
+  if (path === '/oauth/guest/token/grant') return sendJson(res, 200, tokenResponse(issue(accountFor(newOpenId(input))), { granted: true }));
+  if (path === '/game/guest/bind') {
+    const session = sessionFromRequest(req, input) || issue(accountFor(newOpenId(input)));
+    return sendJson(res, 200, tokenResponse(session, { bound: true }));
+  }
+
+  // /oauth/token with grant_type=refresh_token is the refresh call (com/beetalk/sdk/z/h/b.smali p()).
+  if (path === '/oauth/token' || path === '/oauth/token/refresh' || path === '/oauth/guest/refresh') {
+    const refreshToken = String(value(input, 'refresh_token', 'refreshToken') || '');
+    if (refreshToken || value(input, 'grant_type') === 'refresh_token') {
+      const parsed = parseToken('guest_refresh', refreshToken);
+      if (!parsed) return invalidToken(res, 'refresh');
+      return sendJson(res, 200, tokenResponse(issue(accountFor(parsed.openId)), { refreshed: true }));
+    }
+    return sendJson(res, 200, tokenResponse(issue(accountFor(newOpenId(input))), { granted: true }));
+  }
+
+  // Session check on every app start (com/beetalk/sdk/g$a.smali): must return platform + the SAME open_id.
+  if (path === '/oauth/token/inspect') {
+    const suppliedToken = bearer(req, input);
+    if (isLegacyAccessToken(suppliedToken)) {
+      return sendJson(res, 200, { code: 0, err_code: 0, errCode: 0, success: true, legacy: true, mock: true });
+    }
+    const session = sessionFromRequest(req, input);
+    if (!session) return invalidToken(res, 'access');
+    const { accessToken, ...rest } = tokenResponse(session, { inspected: true });
+    return sendJson(res, 200, rest);
+  }
+  if (path === '/oauth/user/info/get') {
+    const session = sessionFromRequest(req, input);
+    if (!session) return invalidToken(res, 'access');
+    const openId = session.account.open_id;
+    return sendJson(res, 200, { code: 0, err_code: 0, errCode: 0, success: true, open_id: openId, openID: openId, nickname: 'Guest' + openId.slice(-4), user_name: 'Guest' + openId.slice(-4), platform: 4, region: 'BR', country: 'BR', mock: true, service: SERVICE });
+  }
+
+  if (path === '/oauth/logout') return sendJson(res, 200, { code: 0, err_code: 0, errCode: 0, success: true, message: 'Logged out', mock: true });
+
+  // MSDK app config (com/beetalk/sdk/t/c$a.smali reads error / client_log)
+  if (path === '/app/info/get') {
+    return sendJson(res, 200, { code: 0, err_code: 0, success: true, app_id: String(value(input, 'app_id') || ''), client_log: false, mock: true });
+  }
+  if (path === '/app/feedback') return sendJson(res, 200, { code: 0, success: true, mock: true });
+  if (path === '/options/get') return sendJson(res, 200, { code: 0, errCode: 0, success: true, data: {}, mock: true });
+  if (path === '/channel/check') return sendJson(res, 200, { code: 0, errCode: 0, success: true, channels: [], mock: true });
+  if (path === '/api/device/register') return sendJson(res, 200, { code: 0, errCode: 0, success: true, result: 'ok', mock: true });
+  if (path === '/tcp/status') return sendJson(res, 200, { ok: true, region: `${PUBLIC_TCP_HOST}:${TCP_REGION_PORT}`, lobby: `${PUBLIC_TCP_HOST}:${TCP_LOBBY_PORT}`, connection_address: CONNECTION_ADDRESS, mock: true });
+
+  return sendJson(res, 404, { code: 404, err_code: 404, errCode: 404, success: false, message: 'Endpoint not implemented by guest test server', path, mock: true });
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    handle(req, res, Buffer.concat(chunks).toString('utf8'));
+  } catch (error) {
+    sendJson(res, 500, { code: 500, errCode: 500, success: false, message: error.message, mock: true });
+  }
+});
+
+// TCP mock for the binary regional/lobby service used after Tap to Begin.
+// Frame format from the APK: uint32 little-endian body length, command byte, payload bytes.
+const tcpStats = { region_connections: 0, lobby_connections: 0, packets: 0 };
+
+function tcpFrame(command, payload = Buffer.alloc(0)) {
+  const body = Buffer.concat([Buffer.from([command & 0xff]), payload]);
+  const out = Buffer.alloc(4 + body.length);
+  out.writeUInt32LE(body.length, 0);
+  body.copy(out, 4);
+  return out;
+}
+
+function protobufString(field, text) {
+  const value = Buffer.from(String(text), 'utf8');
+  if (value.length >= 128) throw new Error('connection address too long for test protobuf');
+  return Buffer.concat([Buffer.from([(field << 3) | 2, value.length]), value]);
+}
+
+function tcpFrames(socket, label, onPacket) {
+  let buffer = Buffer.alloc(0);
+  socket.on('data', (chunk) => {
+    buffer = Buffer.concat([buffer, chunk]);
+    while (buffer.length >= 5) {
+      const size = buffer.readUInt32LE(0);
+      if (size < 1 || size > 1024 * 1024) {
+        console.log(`[tcp] ${label} invalid frame size=${size}`);
+        socket.destroy();
+        return;
+      }
+      if (buffer.length < size + 4) return;
+      const command = buffer[4];
+      const payload = buffer.subarray(5, size + 4);
+      buffer = buffer.subarray(size + 4);
+      tcpStats.packets += 1;
+      console.log(`[tcp] ${label} command=${command} payload_len=${payload.length}`);
+      onPacket(command, payload);
+    }
+  });
+}
+
+const regionServer = net.createServer((socket) => {
+  tcpStats.region_connections += 1;
+  const label = `region ${socket.remoteAddress}:${socket.remotePort}`;
+  console.log(`[tcp] connected ${label}`);
+  socket.setNoDelay(true);
+  tcpFrames(socket, label, (command) => {
+    // REGION_REQUEST = 5; REGION_RESPONSE = 20; field 1 is host:port.
+    if (command === 5) {
+      socket.write(tcpFrame(20, protobufString(1, CONNECTION_ADDRESS)));
+      console.log(`[tcp] ${label} -> REGION_RESPONSE ${CONNECTION_ADDRESS}`);
+    }
+  });
+  socket.on('close', () => console.log(`[tcp] closed ${label}`));
+  socket.on('error', (error) => console.log(`[tcp] ${label} error=${error.code || error.message}`));
+});
+
+const lobbyServer = net.createServer((socket) => {
+  tcpStats.lobby_connections += 1;
+  const label = `lobby ${socket.remoteAddress}:${socket.remotePort}`;
+  console.log(`[tcp] connected ${label}`);
+  socket.setNoDelay(true);
+  tcpFrames(socket, label, (command) => {
+    // Capture the first handshake without fabricating an invalid response.
+    if (command === 1 || command === 2 || command === 3 || command === 5) {
+      console.log(`[tcp] ${label} handshake command=${command} captured`);
+    }
+  });
+  socket.on('close', () => console.log(`[tcp] closed ${label}`));
+  socket.on('error', (error) => console.log(`[tcp] ${label} error=${error.code || error.message}`));
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`REA guest test server listening on http://${HOST}:${PORT} (stateless tokens)`);
+  console.log('Routes: /oauth/guest/register, /oauth/guest/token/grant, /game/guest/bind, /oauth/token (refresh), /oauth/token/inspect, /oauth/token/refresh, /oauth/user/info/get, /oauth/logout, /app/info/get, /health, /debug');
+});
+
+regionServer.listen(TCP_REGION_PORT, HOST, () => {
+  console.log(`[tcp] regional listener on ${HOST}:${TCP_REGION_PORT} -> ${CONNECTION_ADDRESS}`);
+});
+
+lobbyServer.listen(TCP_LOBBY_PORT, HOST, () => {
+  console.log(`[tcp] lobby listener on ${HOST}:${TCP_LOBBY_PORT}`);
+});
+
+// WebSocket bridge for platforms that expose only HTTP. The payload of each
+// binary WebSocket message is the original game TCP frame, unchanged.
+function wsFrame(payload) {
+  const data = Buffer.isBuffer(payload) ? payload : Buffer.from(payload);
+  if (data.length < 126) return Buffer.concat([Buffer.from([0x82, data.length]), data]);
+  if (data.length < 65536) {
+    const h = Buffer.alloc(4); h[0] = 0x82; h[1] = 126; h.writeUInt16BE(data.length, 2);
+    return Buffer.concat([h, data]);
+  }
+  const h = Buffer.alloc(10); h[0] = 0x82; h[1] = 127; h.writeBigUInt64BE(BigInt(data.length), 2);
+  return Buffer.concat([h, data]);
+}
+
+function websocketUpgrade(req, socket) {
+  const requestPath = new URL(req.url || '/', 'http://localhost').pathname;
+  console.log(`[ws] upgrade attempt method=${req.method || 'GET'} path=${requestPath} host=${req.headers.host || ''} key=${req.headers['sec-websocket-key'] ? 'yes' : 'no'}`);
+  const key = String(req.headers['sec-websocket-key'] || '');
+  if (!key) {
+    console.log(`[ws] upgrade rejected path=${requestPath} reason=missing-sec-websocket-key`);
+    return socket.destroy();
+  }
+  const accept = crypto.createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  const isRegion = requestPath.includes('region');
+  const label = `ws-${isRegion ? 'region' : 'lobby'} ${socket.remoteAddress}:${socket.remotePort}`;
+  if (isRegion) tcpStats.region_connections += 1; else tcpStats.lobby_connections += 1;
+  console.log(`[ws] connected ${label}`);
+  let lobbyValidated = false;
+  let lobbyFirstFrame = true;
+  // Alguns clientes Unity aguardam a configuração regional assim que o
+  // WebSocket abre e não enviam o REGION_REQUEST até receberem esse pacote.
+  // Enviar a resposta válida imediatamente mantém compatibilidade com esse
+  // fluxo; o comando 5 abaixo continua sendo aceito sem alterar o protocolo.
+  if (isRegion) {
+    const response = tcpFrame(20, protobufString(1, PUBLIC_LOBBY_ADDRESS));
+    socket.write(wsFrame(response));
+    console.log(`[ws] ${label} -> REGION_RESPONSE (proactive) ${PUBLIC_LOBBY_ADDRESS}`);
+  }
+  let buffer = Buffer.alloc(0);
+  socket.on('data', (chunk) => {
+    buffer = Buffer.concat([buffer, chunk]);
+    while (buffer.length >= 2) {
+      const fin = (buffer[0] & 0x80) !== 0;
+      const opcode = buffer[0] & 0x0f;
+      const masked = (buffer[1] & 0x80) !== 0;
+      let length = buffer[1] & 0x7f; let offset = 2;
+      if (!fin) return socket.destroy();
+      if (length === 126) { if (buffer.length < 4) return; length = buffer.readUInt16BE(2); offset = 4; }
+      else if (length === 127) { if (buffer.length < 10) return; length = Number(buffer.readBigUInt64BE(2)); offset = 10; }
+      if (masked) { if (buffer.length < offset + 4) return; offset += 4; }
+      if (buffer.length < offset + length) return;
+      let payload = buffer.subarray(offset, offset + length);
+      if (masked) { const mask = buffer.subarray(offset - 4, offset); payload = Buffer.from(payload); for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i & 3]; }
+      buffer = buffer.subarray(offset + length);
+      if (opcode === 8) return socket.end();
+      if (opcode === 9) { socket.write(Buffer.from([0x8a, payload.length, ...payload])); continue; }
+      if (opcode !== 2) continue;
+      tcpStats.packets += 1;
+      const packet = describeTcpFrame(payload);
+      console.log(`[ws] ${label} command=${packet.command ?? 'invalid'} payload_len=${packet.payload?.length ?? 0}`);
+      if (isRegion && packet.command === 5) {
+        const response = tcpFrame(20, protobufString(1, PUBLIC_LOBBY_ADDRESS));
+        socket.write(wsFrame(response));
+        console.log(`[ws] ${label} -> REGION_RESPONSE ${PUBLIC_LOBBY_ADDRESS}`);
+      }
+      if (!isRegion && lobbyFirstFrame) {
+        lobbyFirstFrame = false;
+        // The original client protocol starts the lobby session with
+        // AUTH_REQUEST (command 1), including the protobuf payload generated
+        // by l/e.b(). Do not call this a lobby connection on HTTP upgrade
+        // alone: the binary application frame must arrive first.
+        if (packet.command === 1 && packet.payload && packet.payload.length > 0) {
+          lobbyValidated = true;
+          console.log(`[ws] LOBBY_CONNECTED path=${requestPath} remote=${socket.remoteAddress}:${socket.remotePort} command=AUTH_REQUEST payload_len=${packet.payload.length}`);
+        } else {
+          console.log(`[ws] LOBBY_REJECTED path=${requestPath} reason=expected_AUTH_REQUEST command=${packet.command ?? 'invalid'} payload_len=${packet.payload?.length ?? 0}`);
+          socket.end();
+        }
+      }
+    }
+  });
+  socket.on('close', () => console.log(`[ws] closed ${label} validated=${lobbyValidated}`));
+  socket.on('error', (error) => console.log(`[ws] ${label} error=${error.code || error.message}`));
+}
+
+function describeTcpFrame(data) {
+  if (!Buffer.isBuffer(data) || data.length < 5) return {};
+  const size = data.readUInt32LE(0);
+  if (size < 1 || size + 4 > data.length) return {};
+  return { command: data[4], payload: data.subarray(5, size + 4) };
+}
+
+server.on('upgrade', websocketUpgrade);
+
+function close() {
+  regionServer.close();
+  lobbyServer.close();
+  server.close(() => process.exit(0));
+}
+process.on('SIGTERM', close);
+process.on('SIGINT', close);
