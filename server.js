@@ -385,6 +385,10 @@ function handle(req, res, rawBody) {
   if (req.method === 'GET' && path === '/') {
     return sendJson(res, 200, { code: 0, success: true, version: VERSION_INFO, version_info: VERSION_INFO, gop_url: `${PUBLIC_ASSET_URL}/`, gop_root_url: `${PUBLIC_ASSET_URL}/`, asset_url: `${PUBLIC_ASSET_URL}/`, update_url: `${PUBLIC_ASSET_URL}/`, server_url: PUBLIC_BASE_URL, mock: true });
   }
+  if (req.method === 'GET' && path === '/diag/retrieve') {
+    console.log('[diag] RetrieveVerInfo reached RequestGet');
+    return sendJson(res, 200, { code: 0, success: true, version: VERSION_INFO, version_info: VERSION_INFO, gop_url: `${PUBLIC_ASSET_URL}/`, gop_root_url: `${PUBLIC_ASSET_URL}/`, asset_url: `${PUBLIC_ASSET_URL}/`, update_url: `${PUBLIC_ASSET_URL}/`, server_url: PUBLIC_BASE_URL, diagnostic: 'retrieve-request-reached', mock: true });
+  }
   if (req.method === 'GET' && (path === '/health' || path === '/healthz')) {
     return sendJson(res, 200, { ok: true, service: SERVICE, stateless_tokens: true, tcp_region_port: TCP_REGION_PORT, tcp_lobby_port: TCP_LOBBY_PORT, connection_address: CONNECTION_ADDRESS, accounts: seen.size, time: new Date().toISOString() });
   }
