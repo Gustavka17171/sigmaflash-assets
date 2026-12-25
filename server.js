@@ -396,16 +396,11 @@ function handle(req, res, rawBody) {
     console.log('[diag] RetrieveVerInfo reached RequestGet');
     return sendJson(res, 200, { code: 0, success: true, version: VERSION_INFO, version_info: VERSION_INFO, gop_url: `${PUBLIC_GOP_URL}/`, gop_root_url: `${PUBLIC_GOP_URL}/`, asset_url: `${PUBLIC_BASE_URL}/`, update_url: `${PUBLIC_GOP_URL}/`, server_url: PUBLIC_BASE_URL, diagnostic: 'retrieve-request-reached', mock: true });
   }
-  // The original Unity launcher parses this legacy endpoint as plain version
-  // text: the first line is the three-component version and the remaining
-  // lines are the remote file manifest. JSON returns 200 but cannot be parsed.
+  // The original Unity launcher parses this legacy endpoint as two plain
+  // three-component version lines. The file manifest is fetched separately
+  // from /live/fileinfo after this header is accepted.
   if (req.method === 'GET' && (path === '/live/ver.php' || path === '/live/version.php' || path === '/live/checkversion')) {
-    let fileInfo = '';
-    try { fileInfo = fs.readFileSync(FILE_INFO_PATH, 'utf8').trim() || FILE_INFO_FALLBACK; } catch (error) {
-      console.log(`[version] fileinfo unavailable at ${FILE_INFO_PATH}: ${error.message}`);
-      fileInfo = FILE_INFO_FALLBACK;
-    }
-    const body = Buffer.from(`${VERSION_INFO}\n${fileInfo}\n`, 'utf8');
+    const body = Buffer.from(`${VERSION_INFO}\n${VERSION_INFO}\n`, 'utf8');
     res.writeHead(200, {
       'content-type': 'text/plain; charset=utf-8',
       'content-length': body.length,
