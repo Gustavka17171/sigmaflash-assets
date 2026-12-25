@@ -225,7 +225,10 @@ function normalizePath(pathname) {
 const STATIC_ROOT = path.resolve(process.env.STATIC_ROOT || path.join(process.cwd(), 'assets'));
 const VERSION_INFO = process.env.VERSION_INFO || '1.0.113';
 const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || 'https://sigmaflash-assets.onrender.com';
-const PUBLIC_ASSET_URL = process.env.PUBLIC_ASSET_URL || 'https://zingy-centaur-22f2c6.netlify.app';
+// GOP pages remain on Netlify, while the Unity asset paths are served by Render.
+// Keeping these bases separate avoids advertising a 404 host as asset_url.
+const PUBLIC_GOP_URL = process.env.PUBLIC_GOP_URL || 'https://zingy-centaur-22f2c6.netlify.app';
+const PUBLIC_ASSET_URL = process.env.PUBLIC_ASSET_URL || PUBLIC_BASE_URL;
 const FILE_INFO_PATH = path.join(STATIC_ROOT, 'android', 'fileinfo');
 const APK_DOWNLOAD_URL = process.env.APK_DOWNLOAD_URL || 'https://private-us-east-1.manuscdn.com/user_upload_by_module/session_file/310519664169911294/xwxQTnzTMUPrWsSN.apk?Expires=1798827761&Signature=oVWgW-FVQRxt5qUfKYi48ap7WQ-YKBURbDTUA5DcMOJVPFO6PO292TWIJ6ewokS4unSBCp3jbOB12xnwBVfvePcjHFLCVhinQc~GhdIS6ubyj~C5owt4zIogC90nhwNO3P1pqcGNSahJ9S5y-i1LAjUpitSGIF2DD6H2fBCiynKOLO1U4VuKUKKHeUec9veKYBTli8-A~2VfQOb4NlPPv-zu-kqTjWESH~7xEMonWbfvfUrnFLRPVm2~XLBY3e1qY~nXgh3oK2Hc3Wuya-UZlNzt~GGf6ZnvcWPfllpaxvpNFcFGydg-LIQR-BUw-njC3V2Z4XOUvlfdZmpKBoDnPQ__&Key-Pair-Id=K10M74EMLURLMC';
 function extractBundledResourceZips() {
@@ -383,17 +386,38 @@ function handle(req, res, rawBody) {
   if (req.method === 'GET' && path === '/debug') return debugPanel(res);
   if (req.method === 'GET' && path === '/debug/requests') return sendJson(res, 200, { count: requestLog.length, requests: requestLog.slice(-500) });
   if (req.method === 'GET' && path === '/') {
-    return sendJson(res, 200, { code: 0, success: true, version: VERSION_INFO, version_info: VERSION_INFO, gop_url: `${PUBLIC_ASSET_URL}/`, gop_root_url: `${PUBLIC_ASSET_URL}/`, asset_url: `${PUBLIC_ASSET_URL}/`, update_url: `${PUBLIC_ASSET_URL}/`, server_url: PUBLIC_BASE_URL, mock: true });
+    return sendJson(res, 200, { code: 0, success: true, version: VERSION_INFO, version_info: VERSION_INFO, gop_url: `${PUBLIC_GOP_URL}/`, gop_root_url: `${PUBLIC_GOP_URL}/`, asset_url: `${PUBLIC_BASE_URL}/`, update_url: `${PUBLIC_GOP_URL}/`, server_url: PUBLIC_BASE_URL, mock: true });
   }
   if (req.method === 'GET' && path === '/diag/retrieve') {
     console.log('[diag] RetrieveVerInfo reached RequestGet');
-    return sendJson(res, 200, { code: 0, success: true, version: VERSION_INFO, version_info: VERSION_INFO, gop_url: `${PUBLIC_ASSET_URL}/`, gop_root_url: `${PUBLIC_ASSET_URL}/`, asset_url: `${PUBLIC_ASSET_URL}/`, update_url: `${PUBLIC_ASSET_URL}/`, server_url: PUBLIC_BASE_URL, diagnostic: 'retrieve-request-reached', mock: true });
+    return sendJson(res, 200, { code: 0, success: true, version: VERSION_INFO, version_info: VERSION_INFO, gop_url: `${PUBLIC_GOP_URL}/`, gop_root_url: `${PUBLIC_GOP_URL}/`, asset_url: `${PUBLIC_BASE_URL}/`, update_url: `${PUBLIC_GOP_URL}/`, server_url: PUBLIC_BASE_URL, diagnostic: 'retrieve-request-reached', mock: true });
+  }
+  // The original Unity launcher checks this legacy endpoint before reading
+  // fileinfo.  A 404 here sends it back to the Far Dead/download screen.
+  if (req.method === 'GET' && (path === '/live/ver.php' || path === '/live/version.php' || path === '/live/checkversion')) {
+    return sendJson(res, 200, {
+      code: 0,
+      success: true,
+      version: VERSION_INFO,
+      version_info: VERSION_INFO,
+      need_update: false,
+      update: false,
+      gop_url: `${PUBLIC_GOP_URL}/`,
+      gop_root_url: `${PUBLIC_GOP_URL}/`,
+      asset_url: `${PUBLIC_BASE_URL}/`,
+      update_url: `${PUBLIC_GOP_URL}/`,
+      server_url: PUBLIC_BASE_URL,
+      mock: true,
+    });
   }
   if (req.method === 'GET' && (path === '/health' || path === '/healthz')) {
-    return sendJson(res, 200, { ok: true, service: SERVICE, stateless_tokens: true, tcp_region_port: TCP_REGION_PORT, tcp_lobby_port: TCP_LOBBY_PORT, connection_address: CONNECTION_ADDRESS, accounts: seen.size, time: new Date().toISOString() });
+    return sendJson(res, 200, { ok: true, service: SERVICE, stateless_tokens: true, tcp_region_port: TCP_REGION_PORT, tcp_lobby_port: TCP_LOBBY_PORT, connection_address: CONNECTION_ADDRESS, accounts: seen.size, tcp: tcpStats, time: new Date().toISOString() });
+  }
+  if (req.method === 'GET' && path === '/debug/tcp') {
+    return sendJson(res, 200, { ok: true, service: SERVICE, tcp: tcpStats, time: new Date().toISOString() });
   }
   if (req.method === 'GET' && (path === '/api' || path === '/api/' || path === '/api/config' || path === '/api/version' || path === '/live' || path === '/live/' || path === '/live/main/')) {
-    return sendJson(res, 200, { code: 0, success: true, version: VERSION_INFO, version_info: VERSION_INFO, gop_url: `${PUBLIC_ASSET_URL}/`, gop_root_url: `${PUBLIC_ASSET_URL}/`, asset_url: `${PUBLIC_ASSET_URL}/`, update_url: `${PUBLIC_ASSET_URL}/`, server_url: PUBLIC_BASE_URL, mock: true });
+    return sendJson(res, 200, { code: 0, success: true, version: VERSION_INFO, version_info: VERSION_INFO, gop_url: `${PUBLIC_GOP_URL}/`, gop_root_url: `${PUBLIC_GOP_URL}/`, asset_url: `${PUBLIC_BASE_URL}/`, update_url: `${PUBLIC_GOP_URL}/`, server_url: PUBLIC_BASE_URL, mock: true });
   }
   if (req.method === 'GET' && (path === '/download.apk' || path === '/SIGMAX-BETA-TESTE.apk')) {
     res.writeHead(302, { location: APK_DOWNLOAD_URL, 'cache-control': 'no-store' });
