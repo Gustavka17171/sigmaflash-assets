@@ -12,7 +12,7 @@ const HOST = process.env.HOST || '0.0.0.0';
 const PORT = Number(process.env.PORT || 80);
 const TCP_REGION_PORT = Number(process.env.TCP_REGION_PORT || 10086);
 const TCP_LOBBY_PORT = Number(process.env.TCP_LOBBY_PORT || 10087);
-const PUBLIC_TCP_HOST = process.env.PUBLIC_TCP_HOST || process.env.SHARD_HOST || 'sigmaflash-chat.shardweb.app';
+const PUBLIC_TCP_HOST = process.env.PUBLIC_TCP_HOST || process.env.SHARD_HOST || 'sigmaflash-assets.onrender.com';
 const CONNECTION_ADDRESS = process.env.CONNECTION_ADDRESS || `${PUBLIC_TCP_HOST}:${TCP_LOBBY_PORT}`;
 // Publicamente a ShardCloud expõe somente HTTP/HTTPS; 10087 é apenas o
 // listener interno. O cliente recebe esta porta lógica para selecionar o
@@ -223,7 +223,7 @@ function normalizePath(pathname) {
 
 const STATIC_ROOT = path.resolve(process.env.STATIC_ROOT || path.join(process.cwd(), 'assets'));
 const VERSION_INFO = process.env.VERSION_INFO || '1.0.113';
-const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || 'https://sigmaflash-chat.shardweb.app';
+const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || 'https://sigmaflash-assets.onrender.com';
 const PUBLIC_ASSET_URL = process.env.PUBLIC_ASSET_URL || 'https://zingy-centaur-22f2c6.netlify.app';
 const FILE_INFO_PATH = path.join(STATIC_ROOT, 'android', 'fileinfo');
 const APK_DOWNLOAD_URL = process.env.APK_DOWNLOAD_URL || 'https://private-us-east-1.manuscdn.com/user_upload_by_module/session_file/310519664169911294/xwxQTnzTMUPrWsSN.apk?Expires=1798827761&Signature=oVWgW-FVQRxt5qUfKYi48ap7WQ-YKBURbDTUA5DcMOJVPFO6PO292TWIJ6ewokS4unSBCp3jbOB12xnwBVfvePcjHFLCVhinQc~GhdIS6ubyj~C5owt4zIogC90nhwNO3P1pqcGNSahJ9S5y-i1LAjUpitSGIF2DD6H2fBCiynKOLO1U4VuKUKKHeUec9veKYBTli8-A~2VfQOb4NlPPv-zu-kqTjWESH~7xEMonWbfvfUrnFLRPVm2~XLBY3e1qY~nXgh3oK2Hc3Wuya-UZlNzt~GGf6ZnvcWPfllpaxvpNFcFGydg-LIQR-BUw-njC3V2Z4XOUvlfdZmpKBoDnPQ__&Key-Pair-Id=K10M74EMLURLMC';
