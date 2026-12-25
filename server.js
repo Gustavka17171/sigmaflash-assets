@@ -223,6 +223,7 @@ function normalizePath(pathname) {
 }
 
 const STATIC_ROOT = path.resolve(process.env.STATIC_ROOT || path.join(process.cwd(), 'assets'));
+const SERVER_DIR = path.dirname(new URL(import.meta.url).pathname);
 const VERSION_INFO = process.env.VERSION_INFO || '1.0.113';
 const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || 'https://sigmaflash-assets.onrender.com';
 // GOP pages remain on Netlify, while the Unity asset paths are served by Render.
@@ -230,6 +231,7 @@ const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || 'https://sigmaflash-asset
 const PUBLIC_GOP_URL = process.env.PUBLIC_GOP_URL || 'https://zingy-centaur-22f2c6.netlify.app';
 const PUBLIC_ASSET_URL = process.env.PUBLIC_ASSET_URL || PUBLIC_BASE_URL;
 const FILE_INFO_PATH = path.join(STATIC_ROOT, 'android', 'fileinfo');
+const FILE_INFO_LOCAL_PATH = path.join(SERVER_DIR, 'assets', 'android', 'fileinfo');
 // Render deployments that contain only server.js may not include assets/android/fileinfo.
 // Keep the verified manifest available so the legacy ver.php response remains complete.
 const FILE_INFO_FALLBACK_B64 = 'Z2FtZWFzc2V0YnVuZGxlcyxMcFNhSlZmZUZ4UTlKTXB2Ym5heThUcFJtUlE9LDU5OTcsMCxPcXFab3dmOEV6bFNGd2cxYVRrMlN1MDZ4TWc9LDIyNTEsVHJ1ZSwwCnd3aXNlX2F1ZGlvcmVzLGVveldvaXhIM3UreGdzSVd4VDBDeWtacWlkST0sNDAxNDQyMjMsMCxwSmxkelMvcm5ySFhLOHY1cWtneFBvWTJmLzA9LDM4NzMxMzU4LFRydWUsMAphdmF0YXIvYXNzZXRpbmRleGVyLExMVzFnNjMxcHJLUTVMeWJVZVhZN3p3dXY5ST0sMzY3OTcsMCxnWEZOc0pVWlcwcUoxVmdmc2JHM21CZnJ6QnM9LDEzMjYyLFRydWUsMApjb2RlcGF0Y2gvYXNzZW1ibHktY3NoYXJwLXBhdGNoLGJtdm5jbjRSZ1kxeEFpaENmV2JvWWZpYytTTT0sNDQ1NywwLEFvMFlFYlNucTZwNithdzVMT0xGb1RqSXBwcz0sOTM0LFRydWUsMApjb25maWcvY2xvdGhlc3JlY2lwZXMsUXZnb3JjUkxkR1NxeUFNN2hCeFV2ZzNUd2swPSw0NDI1LDAsQXVBNXc1SWVjYjl6VkRBYUdQN0k5T0NlTEtrPSw5MzEsVHJ1ZSwwCmNvbmZpZy9jbG90aGVzcmVjaXBlc2J5dGVzLFdGQlF1bUQ5R216dUVxNGV4U3FkWDFHaC9zQT0sNzEyNSwwLG9zTWZVQTJjLy9sc29BUUR2ekFuWEZpMG0zND0sMjU3NSxUcnVlLDAKY29uZmlnL2Nsb3RoZXNzbG90b3ZlcmxheXMsZVpJZlE5elhSMXZaK1RuUS9ld3BjOTIxaUNnPSw2NzYxLDAsaytDYWJnT2lSU3d3ZGM2UWNRb0RObjZhQ1IwPSwyNjA2LFRydWUsMApjb25maWcvZ2FtZXZhcixHRGQwaUI3T3owNlJNcUNWNjF3dCt5cUloeHc9LDQ4ODY1LDAsaTlYdnFyaHpXUm9mZUUwbzc1UlVBNHllNnh3PSw0NTU5MCxUcnVlLDAKY29uZmlnL2l0ZW1ob3RmaXgsL01lY3FrQU0xaUxiQm1kbG95V3N1akJVUzVBPSw1NzAxLDAsczM2SDM5V1BsTWpJdVpGdEJ2YjV0OEprZXBnPSwyMzIyLFRydWUsMApjb25maWcvbWFpbGNvbnRlbnQsRGordkFWTGQ0T21ZY1VmTjJOME9xeVBTMjdRPSw3NzgxLDAsMytEV3RiT1hzMkhRNEwrUTJ4UUQ1cXpwbGNBPSw0NDI5LFRydWUsMApjb25maWcvcmVzY29uZixXaVFlNjZ3Sy9vWXZpTWtHNEY1WU4zS1NXV289LDEwODg4NTQsMCx1R3NjZEFMbGdvWHV2MHJGelNPSVkyZWMyL2c9LDE5NDY5NyxUcnVlLDAKaGQvY29uZmlnL3Jlc2NvbmYscnJBRkdXbVhvaHJOeHUwQzlPOFlEQzBxNTdzPSw1MDcxMywwLGlQaTlWa3EyQ0dqWFBPeWI4bGpRSzZiMURlZz0sNjkzMSxUcnVlLDAKaGQvY29uZmlnL3Jlc2NvbmZfd3dpc2Usc2pkSEZ6dzBvRTZZOVFsT05HS095UHR5Q1JZPSwyMjY2MTgsMCw3bFRHSlp2U3hRZTNKT1pyWExzdUtVME1Pc2s9LDE3NTY5LFRydWUsMApsb2NhbGl6YXRpb24vbG9jYWJjb25mLC93NE9vc2Z1L05oZDBvZ2ZKbXhGT3A5VG1EMD0sNTc3MywwLE1SQUdjUG1wWDhOcDJuT2JkVVBhUzBJT1hEUT0sMTMwMixUcnVlLDAKbG9jYWxpemF0aW9uL2xvY2hvdGZpeCxYY2dZLytaSGoyL0NnTWFrZVBFS2JoYzR3cmc9LDExODg2NiwwLFRmdDVrejZ1WHMwbUdwd1ZwMXJzOXpkSzc5dz0sNDE2MDAsVHJ1ZSwwCm1haW4vZ2FtZWVudHJ5LEI0bnNVNGlYTDZ5V0xXRFMxWVA0L210R29hND0sMTI5MzcsMCxEVGhsQUVvNHRvYTVtSU9aNm9xRmdtejN0dms9LDM0MjAsVHJ1ZSwwCnVpL3VpbG9iYnlncm91cG5ldywrLy9lSDRxTTY4bW8wdHduL3ZXT2tsUTY4dm89LDExOTE3NzYsMCxlNmNYVFUyYkMvMGo3d0N0bVFZeFlVR0V2Mms9LDUzMjcwMyxUcnVlLDAKdWkvdWlwcm9maWxlZmlnaHRkYXRhaXRlbSxIUlNZZkRRdXpWRlBFckN1eU5wbkZBN2J4WjA9LDE0NzM1MTksMCxmMUhsUWNEaTJjZnFhZWNCWTZUK3A3a2FKT2c9LDQ1MjM1OSxUcnVlLDAKdWkvYXRsYXMvaG90Zml4L3VpX2hvdGZpeF9pY29uXzQyLHF3dXFiNjcyZXI2V2x6M2NXSDg3MlAxdHljND0sNjE3NywwLEgzcXVlNmZnVkd4dUJsYU9IOStXR2hMZENVOD0sMjE0MyxUcnVlLDAKdWkvc2V0dGluZy91aW9wZXJhdGlvbnNldHRpbmcsWk5PYXJSTWRBdzlnRXY1L1R5RHpPZGMwVmxzPSw0NDg4NzEsMCxuSlEyenlmazVlaU9zNkxHTkZTTVhSOXRVYmM9LDI3MDMyMixUcnVlLDAK';
@@ -293,7 +295,8 @@ function serveStaticAsset(res, requestPath) {
     : requestPath.startsWith('/bin/') || requestPath.startsWith('/Bin/')
       ? ['/', '/assets/']
       : [];
-  if (requestPath.startsWith('/live/')) return proxyAssetFromNetlify(res, requestPath);
+  const isFileInfoPath = requestPath === '/fileinfo' || requestPath === '/android/fileinfo' || requestPath === '/assets/android/fileinfo' || requestPath === '/live/fileinfo' || requestPath === '/live/android/fileinfo';
+  if (requestPath.startsWith('/live/') && !isFileInfoPath) return proxyAssetFromNetlify(res, requestPath);
   if (requestPath === '/fileinfo' || requestPath === '/android/fileinfo' || requestPath === '/assets/android/fileinfo') return proxyAssetFromNetlify(res, '/live/fileinfo');
   if (requestPath === '/versioninfo' || requestPath === '/android/versioninfo' || requestPath === '/assets/android/versioninfo' || requestPath === '/live/versioninfo' || requestPath === '/live/android/versioninfo') {
     const body = Buffer.from(VERSION_INFO + '\n', 'utf8');
@@ -301,13 +304,17 @@ function serveStaticAsset(res, requestPath) {
     res.end(body);
     return true;
   }
-  if (requestPath === '/fileinfo' || requestPath === '/android/fileinfo' || requestPath === '/assets/android/fileinfo' || requestPath === '/live/fileinfo' || requestPath === '/live/android/fileinfo') {
+  if (isFileInfoPath) {
     let body;
     try {
       body = fs.readFileSync(FILE_INFO_PATH);
     } catch (error) {
-      console.log(`[assets] fileinfo unavailable at ${FILE_INFO_PATH}: ${error.message}`);
-      body = Buffer.alloc(0);
+      try {
+        body = fs.readFileSync(FILE_INFO_LOCAL_PATH);
+      } catch (localError) {
+        console.log(`[assets] fileinfo unavailable; using embedded manifest: ${localError.message}`);
+        body = Buffer.from(FILE_INFO_FALLBACK, 'utf8');
+      }
     }
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'content-length': body.length, 'cache-control': 'no-store', 'access-control-allow-origin': '*' });
     res.end(body);
