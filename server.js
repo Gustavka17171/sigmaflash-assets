@@ -357,13 +357,13 @@ function handle(req, res, rawBody) {
   if (req.method === 'GET' && path === '/debug') return debugPanel(res);
   if (req.method === 'GET' && path === '/debug/requests') return sendJson(res, 200, { count: requestLog.length, requests: requestLog.slice(-500) });
   if (req.method === 'GET' && path === '/') {
-    return sendJson(res, 200, { code: 0, success: true, version: VERSION_INFO, version_info: VERSION_INFO, gop_url: `${PUBLIC_BASE_URL}/live/`, gop_root_url: `${PUBLIC_BASE_URL}/live/`, asset_url: `${PUBLIC_ASSET_URL}/`, update_url: `${PUBLIC_ASSET_URL}/`, server_url: PUBLIC_BASE_URL, mock: true });
+    return sendJson(res, 200, { code: 0, success: true, version: VERSION_INFO, version_info: VERSION_INFO, gop_url: `${PUBLIC_ASSET_URL}/`, gop_root_url: `${PUBLIC_ASSET_URL}/`, asset_url: `${PUBLIC_ASSET_URL}/`, update_url: `${PUBLIC_ASSET_URL}/`, server_url: PUBLIC_BASE_URL, mock: true });
   }
   if (req.method === 'GET' && (path === '/health' || path === '/healthz')) {
     return sendJson(res, 200, { ok: true, service: SERVICE, stateless_tokens: true, tcp_region_port: TCP_REGION_PORT, tcp_lobby_port: TCP_LOBBY_PORT, connection_address: CONNECTION_ADDRESS, accounts: seen.size, time: new Date().toISOString() });
   }
   if (req.method === 'GET' && (path === '/api' || path === '/api/' || path === '/api/config' || path === '/api/version' || path === '/live' || path === '/live/' || path === '/live/main/')) {
-    return sendJson(res, 200, { code: 0, success: true, version: VERSION_INFO, version_info: VERSION_INFO, gop_url: `${PUBLIC_BASE_URL}/live/`, gop_root_url: `${PUBLIC_BASE_URL}/live/`, asset_url: `${PUBLIC_ASSET_URL}/`, update_url: `${PUBLIC_ASSET_URL}/`, server_url: PUBLIC_BASE_URL, mock: true });
+    return sendJson(res, 200, { code: 0, success: true, version: VERSION_INFO, version_info: VERSION_INFO, gop_url: `${PUBLIC_ASSET_URL}/`, gop_root_url: `${PUBLIC_ASSET_URL}/`, asset_url: `${PUBLIC_ASSET_URL}/`, update_url: `${PUBLIC_ASSET_URL}/`, server_url: PUBLIC_BASE_URL, mock: true });
   }
   if (req.method === 'GET' && (path === '/download.apk' || path === '/SIGMAX-BETA-TESTE.apk')) {
     res.writeHead(302, { location: APK_DOWNLOAD_URL, 'cache-control': 'no-store' });
