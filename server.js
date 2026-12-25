@@ -316,6 +316,7 @@ function serveStaticAsset(res, requestPath) {
         body = Buffer.from(FILE_INFO_FALLBACK, 'utf8');
       }
     }
+    if (body.length && body[body.length - 1] !== 0x0a) body = Buffer.concat([body, Buffer.from('\n')]);
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'content-length': body.length, 'cache-control': 'no-store', 'access-control-allow-origin': '*' });
     res.end(body);
     return true;
