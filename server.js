@@ -1,4 +1,5 @@
 import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -256,12 +257,37 @@ const MIME_TYPES = {
   '.dat': 'application/octet-stream', '.bytes': 'application/octet-stream',
 };
 
+function proxyAssetFromNetlify(res, requestPath) {
+  let relative = requestPath;
+  if (relative.startsWith('/live/android/')) relative = relative.slice('/live/android/'.length);
+  else if (relative.startsWith('/live/')) relative = relative.slice('/live/'.length);
+  else return false;
+  const target = new URL(`${PUBLIC_ASSET_URL.replace(/\/$/, '')}/${relative}`);
+  const upstream = https.get(target, { headers: { 'user-agent': 'sigmax-render-asset-proxy/1.0' } }, (upstreamRes) => {
+    const headers = {
+      'content-type': upstreamRes.headers['content-type'] || 'application/octet-stream',
+      'cache-control': upstreamRes.headers['cache-control'] || 'public, max-age=3600',
+      'access-control-allow-origin': '*',
+    };
+    if (upstreamRes.headers['content-length']) headers['content-length'] = upstreamRes.headers['content-length'];
+    res.writeHead(upstreamRes.statusCode || 502, headers);
+    upstreamRes.pipe(res);
+  });
+  upstream.on('error', (error) => {
+    if (!res.headersSent) sendJson(res, 502, { code: 502, success: false, message: `asset proxy failed: ${error.message}` });
+    else res.destroy(error);
+  });
+  return true;
+}
+
 function serveStaticAsset(res, requestPath) {
   const prefixes = requestPath.startsWith('/assets/')
     ? ['/assets/']
     : requestPath.startsWith('/bin/') || requestPath.startsWith('/Bin/')
       ? ['/', '/assets/']
       : [];
+  if (requestPath.startsWith('/live/')) return proxyAssetFromNetlify(res, requestPath);
+  if (requestPath === '/fileinfo' || requestPath === '/android/fileinfo' || requestPath === '/assets/android/fileinfo') return proxyAssetFromNetlify(res, '/live/fileinfo');
   if (requestPath === '/versioninfo' || requestPath === '/android/versioninfo' || requestPath === '/assets/android/versioninfo' || requestPath === '/live/versioninfo' || requestPath === '/live/android/versioninfo') {
     const body = Buffer.from(VERSION_INFO + '\n', 'utf8');
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'content-length': body.length, 'cache-control': 'no-store', 'access-control-allow-origin': '*' });
