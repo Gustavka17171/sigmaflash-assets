@@ -575,15 +575,16 @@ function handle(req, res, rawBody) {
   if (path === '/api/device/register') return sendJson(res, 200, { code: 0, errCode: 0, success: true, result: 'ok', mock: true });
   if (path === '/tcp/status') return sendJson(res, 200, { ok: true, region: `${PUBLIC_TCP_HOST}:${TCP_REGION_PORT}`, lobby: `${PUBLIC_TCP_HOST}:${TCP_LOBBY_PORT}`, connection_address: CONNECTION_ADDRESS, mock: true });
 
-  // /GenerateNickname e /Major* são capturados em binaryLog (ver req handler acima) só para diagnóstico,
-  // mas antes não tinham resposta real aqui e caíam no 404 abaixo, travando o cliente nessa tela
-  // e impedindo a transição pro lobby. Agora respondemos com sucesso.
+  // /MajorLogin usa um protocolo binário/criptografado próprio do jogo (não é JSON) — respondê-lo
+  // com um JSON de sucesso faz o cliente achar que deu certo e quebrar ao tentar decodificar o
+  // corpo como o blob binário esperado, piorando o erro. Por isso NÃO respondemos /Major* aqui:
+  // ele continua caindo no 404 abaixo, que é o comportamento conhecido (tela de nickname falha,
+  // mas sem gerar "network error" mais adiante). Resolver de verdade exige reverter o formato de
+  // criptografia/protobuf usado nesse endpoint dentro do libil2cpp.so.
+  // /GenerateNickname, por outro lado, é JSON simples e pode ser respondido normalmente:
   if (path === '/GenerateNickname') {
     const nickname = String(value(input, 'nickname', 'nick_name', 'nickName') || ('Guest' + Math.floor(Math.random() * 100000)));
     return sendJson(res, 200, { code: 0, err_code: 0, errCode: 0, success: true, message: 'OK', nickname, nick_name: nickname, nickName: nickname, mock: true });
-  }
-  if (/^\/Major\w*$/.test(path)) {
-    return sendJson(res, 200, { code: 0, err_code: 0, errCode: 0, success: true, message: 'OK', mock: true });
   }
 
   return sendJson(res, 404, { code: 404, err_code: 404, errCode: 404, success: false, message: 'Endpoint not implemented by guest test server', path, mock: true });
