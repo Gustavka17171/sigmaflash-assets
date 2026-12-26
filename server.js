@@ -260,10 +260,12 @@ function extractBundledResourceZips() {
 extractBundledResourceZips();
 function extractSplitSigmaxAssets() {
   const bundle = path.join(STATIC_ROOT, 'gameassetbundles', 'gameassetbundles.OqqZowf8EzlSFwg1aTk2Su06xMg~3D');
-  const extractor = path.join(process.cwd(), 'extract-assets.mjs');
+  const extractor = ['extract.js', 'extract-assets.mjs']
+    .map((name) => path.join(process.cwd(), name))
+    .find((candidate) => fs.existsSync(candidate));
   const part1 = path.join(process.cwd(), 'sigmax-assets-part1.zip');
   const part2 = path.join(process.cwd(), 'sigmax-assets-part2.zip');
-  if (fs.existsSync(bundle) || !fs.existsSync(extractor) || !fs.existsSync(part1) || !fs.existsSync(part2)) return;
+  if (fs.existsSync(bundle) || !extractor || !fs.existsSync(part1) || !fs.existsSync(part2)) return;
   try {
     execFileSync(process.execPath, [extractor], { cwd: process.cwd(), stdio: 'inherit' });
     console.log(`[assets] split archives extracted -> ${STATIC_ROOT}`);
