@@ -305,6 +305,29 @@ function proxyAssetFromNetlify(res, requestPath) {
   return true;
 }
 
+// Serve os arquivos do jogo direto do disco, sem proxy para o próprio servidor.
+function serveLiveFile(res, requestPath) {
+  let rel;
+  try { rel = decodeURIComponent(requestPath); } catch { return false; }
+  rel = rel.replace(/^\/(assets|live)(?=\/)/, '').replace(/^\/android(?=\/)/, '').slice(1);
+  const roots = [STATIC_ROOT, path.join(STATIC_ROOT, 'android'), path.join(SERVER_DIR, 'assets', 'android')];
+  for (const root of roots) {
+    for (const dir of ['', 'gameassetbundles']) {
+      const base = path.resolve(root, dir);
+      const file = path.resolve(base, rel);
+      if (!file.startsWith(base + path.sep)) continue;
+      let stat;
+      try { stat = fs.statSync(file); } catch { continue; }
+      if (!stat.isFile()) continue;
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': stat.size, 'access-control-allow-origin': '*' });
+      fs.createReadStream(file).pipe(res);
+      return true;
+    }
+  }
+  console.log(`[assets] ARQUIVO NAO ENCONTRADO: ${requestPath}`);
+  return false;
+}
+
 function serveStaticAsset(res, requestPath) {
   const prefixes = requestPath.startsWith('/assets/')
     ? ['/assets/']
@@ -313,8 +336,8 @@ function serveStaticAsset(res, requestPath) {
       : [];
   const isFileInfoPath = requestPath === '/fileinfo' || requestPath === '/android/fileinfo' || requestPath === '/assets/android/fileinfo' || requestPath === '/live/fileinfo' || requestPath === '/live/android/fileinfo';
   const isLocalBundlePath = requestPath.startsWith('/live/android/gameassetbundles/');
-  if (requestPath.startsWith('/live/') && !isFileInfoPath && !isLocalBundlePath) return proxyAssetFromNetlify(res, requestPath);
-  if (requestPath === '/fileinfo' || requestPath === '/android/fileinfo' || requestPath === '/assets/android/fileinfo') return proxyAssetFromNetlify(res, '/live/fileinfo');
+  if (requestPath.startsWith('/live/') && !isFileInfoPath && !/\/(ver\.php|version\.php|versioninfo)$/.test(requestPath) && serveLiveFile(res, requestPath)) return true;
+  if (requestPath === '/fileinfo' || requestPath === '/android/fileinfo' || requestPath === '/assets/android/fileinfo') return serveStaticAsset(res, '/live/fileinfo');
   if (requestPath === '/versioninfo' || requestPath === '/android/versioninfo' || requestPath === '/assets/android/versioninfo' || requestPath === '/live/versioninfo' || requestPath === '/live/android/versioninfo') {
     const body = Buffer.from(VERSION_INFO + '\n', 'utf8');
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'content-length': body.length, 'cache-control': 'no-store', 'access-control-allow-origin': '*' });
