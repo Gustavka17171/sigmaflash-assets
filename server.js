@@ -14,7 +14,7 @@ const PORT = Number(process.env.PORT || 80);
 const TCP_REGION_PORT = Number(process.env.TCP_REGION_PORT || 10086);
 const TCP_LOBBY_PORT = Number(process.env.TCP_LOBBY_PORT || 10087);
 const PUBLIC_TCP_HOST = process.env.PUBLIC_TCP_HOST || process.env.SHARD_HOST || 'sigmaflash-assets.onrender.com';
-const CONNECTION_ADDRESS = process.env.CONNECTION_ADDRESS || `${PUBLIC_TCP_HOST}:80`;
+const CONNECTION_ADDRESS = process.env.CONNECTION_ADDRESS || `${PUBLIC_TCP_HOST}:${TCP_LOBBY_PORT}`;
 // Publicamente a ShardCloud expõe somente HTTP/HTTPS; 10087 é apenas o
 // listener interno. O cliente recebe esta porta lógica para selecionar o
 // caminho /tcp/lobby, enquanto o transporte físico usa WSS em 443.
@@ -157,62 +157,6 @@ function sendJson(res, status, payload) {
     'access-control-allow-methods': 'GET, POST, OPTIONS',
   });
   res.end(body);
-}
-
-function pbVarint(value) {
-  let n = BigInt(value);
-  const out = [];
-  do {
-    let b = Number(n & 0x7fn);
-    n >>= 7n;
-    if (n) b |= 0x80;
-    out.push(b);
-  } while (n);
-  return Buffer.from(out);
-}
-
-function pbFieldVarint(field, value) {
-  return Buffer.concat([pbVarint(field << 3), pbVarint(value)]);
-}
-
-function pbFieldString(field, value) {
-  const body = Buffer.from(String(value), 'utf8');
-  return Buffer.concat([pbVarint((field << 3) | 2), pbVarint(body.length), body]);
-}
-
-function sendProto(res, body) {
-  res.writeHead(200, {
-    'content-type': 'application/octet-stream',
-    'content-length': body.length,
-    'cache-control': 'no-store',
-    'access-control-allow-origin': '*',
-  });
-  res.end(body);
-}
-
-function majorLoginResponse() {
-  const token = makeToken('guest_access', 'guest_sigma', nowSeconds() + TOKEN_TTL_SECONDS);
-  const serverUrl = `${PUBLIC_BASE_URL.replace(/\/$/, '')}/`;
-  return Buffer.concat([
-    pbFieldVarint(1, 1000000001),
-    pbFieldString(2, ''), pbFieldString(3, ''), pbFieldString(4, 'BR'),
-    pbFieldString(5, ''), pbFieldString(6, 'BR'), pbFieldString(8, token),
-    pbFieldVarint(9, TOKEN_TTL_SECONDS), pbFieldString(10, serverUrl),
-    pbFieldVarint(11, 0), pbFieldString(14, ''), pbFieldVarint(15, 1),
-    pbFieldString(16, ''), pbFieldString(17, 'BR'), pbFieldString(18, 'BR'),
-  ]);
-}
-
-function majorRegisterResponse() {
-  return Buffer.concat([
-    pbFieldVarint(1, 1000000001), pbFieldVarint(2, 1), pbFieldVarint(3, 1),
-    pbFieldVarint(4, 0), pbFieldVarint(5, 0), pbFieldVarint(6, 1),
-    pbFieldString(7, 'Guest0001'),
-  ]);
-}
-
-function nicknameResponse() {
-  return pbFieldString(1, `Guest${String(nowSeconds()).slice(-4)}`);
 }
 
 function escapeHtml(v) {
@@ -631,11 +575,16 @@ function handle(req, res, rawBody) {
   if (path === '/api/device/register') return sendJson(res, 200, { code: 0, errCode: 0, success: true, result: 'ok', mock: true });
   if (path === '/tcp/status') return sendJson(res, 200, { ok: true, region: `${PUBLIC_TCP_HOST}:${TCP_REGION_PORT}`, lobby: `${PUBLIC_TCP_HOST}:${TCP_LOBBY_PORT}`, connection_address: CONNECTION_ADDRESS, mock: true });
 
-  // Login online do cliente Unity: estas respostas são protobuf, não JSON.
-  // O APK já alcança estas rotas depois do ver.php; 404 aqui vira Network Error.
-  if (req.method === 'POST' && path === '/MajorLogin') return sendProto(res, majorLoginResponse());
-  if (req.method === 'POST' && path === '/MajorRegister') return sendProto(res, majorRegisterResponse());
-  if (req.method === 'POST' && path === '/GenerateNickname') return sendProto(res, nicknameResponse());
+  // /GenerateNickname e /Major* são capturados em binaryLog (ver req handler acima) só para diagnóstico,
+  // mas antes não tinham resposta real aqui e caíam no 404 abaixo, travando o cliente nessa tela
+  // e impedindo a transição pro lobby. Agora respondemos com sucesso.
+  if (path === '/GenerateNickname') {
+    const nickname = String(value(input, 'nickname', 'nick_name', 'nickName') || ('Guest' + Math.floor(Math.random() * 100000)));
+    return sendJson(res, 200, { code: 0, err_code: 0, errCode: 0, success: true, message: 'OK', nickname, nick_name: nickname, nickName: nickname, mock: true });
+  }
+  if (/^\/Major\w*$/.test(path)) {
+    return sendJson(res, 200, { code: 0, err_code: 0, errCode: 0, success: true, message: 'OK', mock: true });
+  }
 
   return sendJson(res, 404, { code: 404, err_code: 404, errCode: 404, success: false, message: 'Endpoint not implemented by guest test server', path, mock: true });
 }
