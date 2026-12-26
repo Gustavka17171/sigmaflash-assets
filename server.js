@@ -258,6 +258,20 @@ function extractBundledResourceZips() {
   }
 }
 extractBundledResourceZips();
+function extractSplitSigmaxAssets() {
+  const bundle = path.join(STATIC_ROOT, 'gameassetbundles', 'gameassetbundles.OqqZowf8EzlSFwg1aTk2Su06xMg~3D');
+  const extractor = path.join(process.cwd(), 'extract-assets.mjs');
+  const part1 = path.join(process.cwd(), 'sigmax-assets-part1.zip');
+  const part2 = path.join(process.cwd(), 'sigmax-assets-part2.zip');
+  if (fs.existsSync(bundle) || !fs.existsSync(extractor) || !fs.existsSync(part1) || !fs.existsSync(part2)) return;
+  try {
+    execFileSync(process.execPath, [extractor], { cwd: process.cwd(), stdio: 'inherit' });
+    console.log(`[assets] split archives extracted -> ${STATIC_ROOT}`);
+  } catch (error) {
+    console.log(`[assets] split archive extraction failed: ${error.message}`);
+  }
+}
+extractSplitSigmaxAssets();
 const MIME_TYPES = {
   '.json': 'application/json', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
@@ -296,7 +310,8 @@ function serveStaticAsset(res, requestPath) {
       ? ['/', '/assets/']
       : [];
   const isFileInfoPath = requestPath === '/fileinfo' || requestPath === '/android/fileinfo' || requestPath === '/assets/android/fileinfo' || requestPath === '/live/fileinfo' || requestPath === '/live/android/fileinfo';
-  if (requestPath.startsWith('/live/') && !isFileInfoPath) return proxyAssetFromNetlify(res, requestPath);
+  const isLocalBundlePath = requestPath.startsWith('/live/android/gameassetbundles/');
+  if (requestPath.startsWith('/live/') && !isFileInfoPath && !isLocalBundlePath) return proxyAssetFromNetlify(res, requestPath);
   if (requestPath === '/fileinfo' || requestPath === '/android/fileinfo' || requestPath === '/assets/android/fileinfo') return proxyAssetFromNetlify(res, '/live/fileinfo');
   if (requestPath === '/versioninfo' || requestPath === '/android/versioninfo' || requestPath === '/assets/android/versioninfo' || requestPath === '/live/versioninfo' || requestPath === '/live/android/versioninfo') {
     const body = Buffer.from(VERSION_INFO + '\n', 'utf8');
