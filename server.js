@@ -578,11 +578,25 @@ function handle(req, res, rawBody) {
   return sendJson(res, 404, { code: 404, err_code: 404, errCode: 404, success: false, message: 'Endpoint not implemented by guest test server', path, mock: true });
 }
 
+const binaryLog = [];
+const DEBUG_KEY = process.env.DEBUG_KEY || 'b27fa2e22d412fe5';
+
 const server = http.createServer(async (req, res) => {
   try {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
-    handle(req, res, Buffer.concat(chunks).toString('utf8'));
+    const raw = Buffer.concat(chunks);
+    const route = new URL(req.url || '/', 'http://x').pathname;
+    // Guarda os bytes originais das rotas binárias do jogo.
+    if (req.method === 'POST' && /^\/(Major\w*|GenerateNickname)$/.test(route)) {
+      binaryLog.push({ at: new Date().toISOString(), path: route, length: raw.length, base64: raw.toString('base64'), headers: { ...req.headers, authorization: req.headers.authorization ? '<oculto>' : undefined } });
+      if (binaryLog.length > 20) binaryLog.shift();
+    }
+    if (route === '/debug/bin') {
+      const ok = new URL(req.url, 'http://x').searchParams.get('k') === DEBUG_KEY;
+      return sendJson(res, ok ? 200 : 404, ok ? binaryLog : {});
+    }
+    handle(req, res, raw.toString('utf8'));
   } catch (error) {
     sendJson(res, 500, { code: 500, errCode: 500, success: false, message: error.message, mock: true });
   }
