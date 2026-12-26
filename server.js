@@ -519,8 +519,16 @@ function handle(req, res, rawBody) {
   const input = mergeInput(parseBody(rawBody, String(req.headers['content-type'] || '')), url);
 
   // Guest login (com.garena.sdkunity.Login, guest = 4)
-  if (path === '/oauth/guest/register') return sendJson(res, 200, tokenResponse(issue(accountFor(newOpenId(input))), { registered: true }));
-  if (path === '/oauth/guest/token/grant') return sendJson(res, 200, tokenResponse(issue(accountFor(newOpenId(input))), { granted: true }));
+  if (path === '/oauth/guest/register') {
+    // uid estável derivado da senha enviada pelo SDK.
+    const seed = String(value(input, 'password') || crypto.randomBytes(16).toString('hex'));
+    const uid = crypto.createHash('sha256').update(seed).digest().readUInt32BE(0) + 1000000000;
+    return sendJson(res, 200, tokenResponse(issue(accountFor(`guest_${uid}`)), { uid, registered: true }));
+  }
+  if (path === '/oauth/guest/token/grant') {
+    const uid = value(input, 'uid');
+    return sendJson(res, 200, tokenResponse(issue(accountFor(uid ? `guest_${uid}` : newOpenId(input))), { granted: true }));
+  }
   if (path === '/game/guest/bind') {
     const session = sessionFromRequest(req, input) || issue(accountFor(newOpenId(input)));
     return sendJson(res, 200, tokenResponse(session, { bound: true }));
