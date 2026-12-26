@@ -447,14 +447,22 @@ function handle(req, res, rawBody) {
   // Keep the response as the stable numeric legacy value while the launcher
   // callback is handled separately in the client-side flow.
   if (req.method === 'GET' && (path === '/live/ver.php' || path === '/live/version.php' || path === '/live/checkversion')) {
-    const body = Buffer.from('113', 'utf8');
-    res.writeHead(200, {
-      'content-type': 'text/plain; charset=utf-8',
-      'content-length': body.length,
-      'cache-control': 'no-store',
-      'access-control-allow-origin': '*',
+    const base = `${PUBLIC_BASE_URL.replace(/\/$/, '')}/`;
+    return sendJson(res, 200, {
+      code: 0,
+      is_server_open: true,
+      is_firewall_open: false,
+      is_review_server: false,
+      remote_version: url.searchParams.get('version') || VERSION_INFO,
+      cdn_url: `${base}live/`,
+      backup_cdn_url: `${base}live/`,
+      img_cdn_url: `${base}live/`,
+      server_url: base,
+      force_to_restart_app: false,
+      is_update_btn_show: false,
+      use_login_optional_download: false,
+      use_background_download: false,
     });
-    return res.end(body);
   }
   if (req.method === 'GET' && (path === '/health' || path === '/healthz')) {
     return sendJson(res, 200, { ok: true, service: SERVICE, stateless_tokens: true, tcp_region_port: TCP_REGION_PORT, tcp_lobby_port: TCP_LOBBY_PORT, connection_address: CONNECTION_ADDRESS, accounts: seen.size, tcp: tcpStats, time: new Date().toISOString() });
