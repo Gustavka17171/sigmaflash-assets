@@ -14,7 +14,7 @@ const PORT = Number(process.env.PORT || 80);
 const TCP_REGION_PORT = Number(process.env.TCP_REGION_PORT || 10086);
 const TCP_LOBBY_PORT = Number(process.env.TCP_LOBBY_PORT || 10087);
 const PUBLIC_TCP_HOST = process.env.PUBLIC_TCP_HOST || process.env.SHARD_HOST || 'sigmaflash-assets.onrender.com';
-const CONNECTION_ADDRESS = process.env.CONNECTION_ADDRESS || `${PUBLIC_TCP_HOST}:${TCP_LOBBY_PORT}`;
+const CONNECTION_ADDRESS = process.env.CONNECTION_ADDRESS || `${PUBLIC_TCP_HOST}:80`;
 // Publicamente a ShardCloud expõe somente HTTP/HTTPS; 10087 é apenas o
 // listener interno. O cliente recebe esta porta lógica para selecionar o
 // caminho /tcp/lobby, enquanto o transporte físico usa WSS em 443.
