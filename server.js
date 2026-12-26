@@ -159,6 +159,62 @@ function sendJson(res, status, payload) {
   res.end(body);
 }
 
+function pbVarint(value) {
+  let n = BigInt(value);
+  const out = [];
+  do {
+    let b = Number(n & 0x7fn);
+    n >>= 7n;
+    if (n) b |= 0x80;
+    out.push(b);
+  } while (n);
+  return Buffer.from(out);
+}
+
+function pbFieldVarint(field, value) {
+  return Buffer.concat([pbVarint(field << 3), pbVarint(value)]);
+}
+
+function pbFieldString(field, value) {
+  const body = Buffer.from(String(value), 'utf8');
+  return Buffer.concat([pbVarint((field << 3) | 2), pbVarint(body.length), body]);
+}
+
+function sendProto(res, body) {
+  res.writeHead(200, {
+    'content-type': 'application/octet-stream',
+    'content-length': body.length,
+    'cache-control': 'no-store',
+    'access-control-allow-origin': '*',
+  });
+  res.end(body);
+}
+
+function majorLoginResponse() {
+  const token = makeToken('guest_access', 'guest_sigma', nowSeconds() + TOKEN_TTL_SECONDS);
+  const serverUrl = `${PUBLIC_BASE_URL.replace(/\/$/, '')}/`;
+  return Buffer.concat([
+    pbFieldVarint(1, 1000000001),
+    pbFieldString(2, ''), pbFieldString(3, ''), pbFieldString(4, 'BR'),
+    pbFieldString(5, ''), pbFieldString(6, 'BR'), pbFieldString(8, token),
+    pbFieldVarint(9, TOKEN_TTL_SECONDS), pbFieldString(10, serverUrl),
+    pbFieldVarint(11, 0), pbFieldString(14, ''), pbFieldVarint(15, 1),
+    pbFieldString(16, ''), pbFieldString(17, 'BR'), pbFieldString(18, 'BR'),
+  ]);
+}
+
+function majorRegisterResponse() {
+  return Buffer.concat([
+    pbFieldVarint(1, 1000000001), pbFieldVarint(2, 1), pbFieldVarint(3, 1),
+    pbFieldVarint(4, 0), pbFieldVarint(5, 0), pbFieldVarint(6, 1),
+    pbFieldString(7, 'Guest0001'),
+  ]);
+}
+
+function nicknameResponse() {
+  return pbFieldString(1, `Guest${String(nowSeconds()).slice(-4)}`);
+}
+
 function escapeHtml(v) {
   return String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
@@ -574,6 +630,12 @@ function handle(req, res, rawBody) {
   if (path === '/channel/check') return sendJson(res, 200, { code: 0, errCode: 0, success: true, channels: [], mock: true });
   if (path === '/api/device/register') return sendJson(res, 200, { code: 0, errCode: 0, success: true, result: 'ok', mock: true });
   if (path === '/tcp/status') return sendJson(res, 200, { ok: true, region: `${PUBLIC_TCP_HOST}:${TCP_REGION_PORT}`, lobby: `${PUBLIC_TCP_HOST}:${TCP_LOBBY_PORT}`, connection_address: CONNECTION_ADDRESS, mock: true });
+
+  // Login online do cliente Unity: estas respostas são protobuf, não JSON.
+  // O APK já alcança estas rotas depois do ver.php; 404 aqui vira Network Error.
+  if (req.method === 'POST' && path === '/MajorLogin') return sendProto(res, majorLoginResponse());
+  if (req.method === 'POST' && path === '/MajorRegister') return sendProto(res, majorRegisterResponse());
+  if (req.method === 'POST' && path === '/GenerateNickname') return sendProto(res, nicknameResponse());
 
   return sendJson(res, 404, { code: 404, err_code: 404, errCode: 404, success: false, message: 'Endpoint not implemented by guest test server', path, mock: true });
 }
