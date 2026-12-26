@@ -422,10 +422,10 @@ function handle(req, res, rawBody) {
     return sendJson(res, 200, { code: 0, success: true, version: VERSION_INFO, version_info: VERSION_INFO, gop_url: `${PUBLIC_GOP_URL}/`, gop_root_url: `${PUBLIC_GOP_URL}/`, asset_url: `${PUBLIC_BASE_URL}/`, update_url: `${PUBLIC_GOP_URL}/`, server_url: PUBLIC_BASE_URL, diagnostic: 'retrieve-request-reached', mock: true });
   }
   // A single integer selects the legacy path and sets m_UsedOld=true.
-  // Two lines make TryParse(full-body) fail, then ParseVersion accepts the
-  // first line as the remote version and keeps the remote file-info flow.
+  // A trailing CRLF makes TryParse(full-body) fail, then ParseVersion accepts
+  // the single version line without introducing a second unsupported field.
   if (req.method === 'GET' && (path === '/live/ver.php' || path === '/live/version.php' || path === '/live/checkversion')) {
-    const body = Buffer.from('113\r\n0', 'utf8');
+    const body = Buffer.from('113\r\n', 'utf8');
     res.writeHead(200, {
       'content-type': 'text/plain; charset=utf-8',
       'content-length': body.length,
