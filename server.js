@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { buildMajorLogin, buildMajorRegister, buildGenerateNickname } from './majorlogin-proto.js';
 
 const HOST = process.env.HOST || '0.0.0.0';
 // A ShardCloud deste projeto publica HTTP/HTTPS e WebSocket pela porta 80.
@@ -157,6 +158,25 @@ function sendJson(res, status, payload) {
     'access-control-allow-methods': 'GET, POST, OPTIONS',
   });
   res.end(body);
+}
+
+function sendProto(res, buf) {
+  res.writeHead(200, {
+    'content-type': 'application/octet-stream',
+    'content-length': buf.length,
+    'cache-control': 'no-store',
+    'access-control-allow-origin': '*',
+  });
+  res.end(buf);
+}
+
+const nicknames = new Map();
+function protoAccount(req, input) {
+  const session = sessionFromRequest(req, input);
+  const openId = session ? session.account.open_id : newOpenId(input);
+  const m = /^guest_(\d+)$/.exec(openId);
+  const id = m ? BigInt(m[1]) : BigInt('0x' + crypto.createHash('sha256').update(openId).digest('hex').slice(0, 8)) + 1000000000n;
+  return { openId, accountId: id, token: session ? session.accessToken : issue(accountFor(openId)).accessToken };
 }
 
 function escapeHtml(v) {
@@ -575,16 +595,22 @@ function handle(req, res, rawBody) {
   if (path === '/api/device/register') return sendJson(res, 200, { code: 0, errCode: 0, success: true, result: 'ok', mock: true });
   if (path === '/tcp/status') return sendJson(res, 200, { ok: true, region: `${PUBLIC_TCP_HOST}:${TCP_REGION_PORT}`, lobby: `${PUBLIC_TCP_HOST}:${TCP_LOBBY_PORT}`, connection_address: CONNECTION_ADDRESS, mock: true });
 
-  // /MajorLogin usa um protocolo binário/criptografado próprio do jogo (não é JSON) — respondê-lo
-  // com um JSON de sucesso faz o cliente achar que deu certo e quebrar ao tentar decodificar o
-  // corpo como o blob binário esperado, piorando o erro. Por isso NÃO respondemos /Major* aqui:
-  // ele continua caindo no 404 abaixo, que é o comportamento conhecido (tela de nickname falha,
-  // mas sem gerar "network error" mais adiante). Resolver de verdade exige reverter o formato de
-  // criptografia/protobuf usado nesse endpoint dentro do libil2cpp.so.
-  // /GenerateNickname, por outro lado, é JSON simples e pode ser respondido normalmente:
-  if (path === '/GenerateNickname') {
-    const nickname = String(value(input, 'nickname', 'nick_name', 'nickName') || ('Guest' + Math.floor(Math.random() * 100000)));
-    return sendJson(res, 200, { code: 0, err_code: 0, errCode: 0, success: true, message: 'OK', nickname, nick_name: nickname, nickName: nickname, mock: true });
+  // Rotas protobuf do fluxo online (módulo majorlogin-proto.js).
+  if (req.method === 'POST' && path === '/GenerateNickname') {
+    const a = protoAccount(req, input);
+    const nickname = 'Guest' + Math.floor(1000 + Math.random() * 9000);
+    nicknames.set(a.accountId, nickname);
+    return sendProto(res, buildGenerateNickname({ nickname }));
+  }
+  if (req.method === 'POST' && path === '/MajorRegister') {
+    const a = protoAccount(req, input);
+    const nickname = nicknames.get(a.accountId) || 'Guest' + String(a.accountId).slice(-4);
+    nicknames.set(a.accountId, nickname);
+    return sendProto(res, buildMajorRegister({ accountId: a.accountId, nickname }));
+  }
+  if (req.method === 'POST' && path === '/MajorLogin') {
+    const a = protoAccount(req, input);
+    return sendProto(res, buildMajorLogin({ accountId: a.accountId, token: a.token, ttl: TOKEN_TTL_SECONDS, serverUrl: `${PUBLIC_BASE_URL.replace(/\/$/, '')}/` }));
   }
 
   return sendJson(res, 404, { code: 404, err_code: 404, errCode: 404, success: false, message: 'Endpoint not implemented by guest test server', path, mock: true });
